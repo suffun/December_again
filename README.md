@@ -66,3 +66,12 @@ The listener count and rate limiter currently use process memory. Run a single a
 ## Design and references
 
 The illustrated storefront, direct play control and optional weather mood in [Deluxe Salon Music](https://deluxesalonmusic.in/) informed the interaction design. The winter artworks are original to this project. The portraits and desktop scene are optimized WebP files exported from generated art. The radio uses the [YouTube IFrame API](https://developers.google.com/youtube/iframe_api_reference) and preserves the visible embed. The ambient soundtrack is synthesized in the browser and plays in a separate mode. Catalogue research used the [SiriusXM Billboard Holiday Countdown](https://www.siriusxm.com/blog/billboard-holiday-countdown) and public YouTube video listings.
+
+
+## Cloudflare production
+
+Production runs on Cloudflare Workers with D1 storage. Run `npm run deploy` to build and publish, and `npx wrangler d1 migrations apply december-again --remote` for schema updates.
+
+The Worker uses encrypted `SESSION_SECRET` and `MODERATOR_TOKEN` bindings. The owner’s local backup is `.production-secrets.json`, excluded from Git. Keep that file private and preserve the session secret across deployments.
+
+The production online count refreshes every 30 seconds and expires disconnected tabs after 75 seconds. Letters retain the moderation API above and expire after 90 days, with hourly cleanup. New letters start pending and require moderator approval. Local Node development continues to use MongoDB and Socket.IO.

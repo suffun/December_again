@@ -1,1 +1,31 @@
-{"name":"december-again","private":true,"type":"module","scripts":{"dev":"concurrently -k \"node --env-file-if-exists=.env --watch server/index.js\" \"vite --host 0.0.0.0\"","build":"vite build","start":"node --env-file-if-exists=.env server/index.js","catalogue":"node --env-file-if-exists=.env scripts/catalogue.js"},"dependencies":{"@tailwindcss/vite":"^4","concurrently":"^9","express":"^5","express-rate-limit":"^8","gsap":"^3","lucide-react":"^0.468","mongoose":"^9.13.4","react":"^19","react-dom":"^19","socket.io":"^4","socket.io-client":"^4","tailwindcss":"^4","vite":"^7"}}
+{
+  "name": "december-again",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"node --env-file-if-exists=.env --watch server/index.js\" \"vite --host 0.0.0.0\"",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "catalogue": "node --env-file-if-exists=.env scripts/catalogue.js",
+    "build:cloudflare": "VITE_CLOUDFLARE=true vite build",
+    "deploy": "npm run build:cloudflare && wrangler deploy"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4",
+    "concurrently": "^9",
+    "express": "^5",
+    "express-rate-limit": "^8",
+    "gsap": "^3",
+    "lucide-react": "^0.468",
+    "mongoose": "^9.13.4",
+    "react": "^19",
+    "react-dom": "^19",
+    "socket.io": "^4",
+    "socket.io-client": "^4",
+    "tailwindcss": "^4",
+    "vite": "^7"
+  },
+  "devDependencies": {
+    "wrangler": "^4.174.0"
+  }
+}

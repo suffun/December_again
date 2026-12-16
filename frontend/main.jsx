@@ -49,6 +49,36 @@ function useListeners(playing) {
   const stateRef=useRef(playing)
   stateRef.current=playing
   useEffect(()=>{
+    if (import.meta.env.VITE_CLOUDFLARE === 'true') {
+      const tab=randomId()
+      let alive=true
+      let busy=false
+      const status=async()=>{
+        if(busy) return
+        busy=true
+        try {
+          const response=await fetch('/api/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,tab,playing:stateRef.current})})
+          if(!response.ok) throw new Error('Presence unavailable')
+          const data=await response.json()
+          if(alive) {setCount(data.listeners);setOnline(data.online)}
+        } catch {if(alive) {setCount(null);setOnline(null)}}
+        finally {busy=false}
+      }
+      socketRef.current={connected:true,emit:status}
+      status()
+      const interval=setInterval(status,30000)
+      const leave=()=>navigator.sendBeacon('/api/presence',new Blob([JSON.stringify({session,tab,playing:false,leave:true})],{type:'application/json'}))
+      addEventListener('pagehide',leave)
+      addEventListener('pageshow',status)
+      return ()=>{
+        alive=false
+        socketRef.current=null
+        clearInterval(interval)
+        removeEventListener('pagehide',leave)
+        removeEventListener('pageshow',status)
+        leave()
+      }
+    }
     const socket=io({auth:{session}})
     socketRef.current=socket
     const status=()=>{if(socket.connected) socket.emit('presence',stateRef.current)}
