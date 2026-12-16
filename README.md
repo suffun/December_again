@@ -1,0 +1,68 @@
+# December, Again
+
+An illustrated Christmas radio and a moderated, account-free mailbox. React and Vite serve the interface. Express handles the letter API and serves the production build. Socket.IO tracks playback presence. Mongoose stores letters in MongoDB.
+
+## Local development
+
+Use Node.js 24 or newer.
+
+```sh
+npm ci
+cp .env.example .env
+npm run dev
+```
+
+Open [localhost:5173](http://localhost:5173). The API runs on port 3001. Vite proxies API and Socket.IO requests there. The radio, soundtrack, favorites and postcard features work without a database or YouTube Data API key. Without MongoDB, the mailbox shows an offline message.
+
+## Environment
+
+- `PORT` sets the production HTTP port. Keep it at 3001 for the default local Vite proxy.
+- `PUBLIC_URL` sets the public HTTPS origin used for canonical metadata, social preview URLs and the sitemap.
+- `MONGODB_URI` is the Atlas connection string, including the target database. A standalone local MongoDB URI also works.
+- `SESSION_SECRET` is a stable, randomly generated secret used to hash anonymous author identifiers.
+- `MODERATOR_TOKEN` is a separate, randomly generated bearer token of at least 24 characters.
+- `TRUST_PROXY` is the number of trusted reverse-proxy hops. Set this to match the host's topology so rate limits use the correct client address. The default is 0.
+- `YOUTUBE_DATA_API_KEY` is optional and used by the catalogue import and validation script.
+
+For Atlas, create a database user with read and write access to the application database, permit the app host to connect, and use the connection string and secret in your host's environment. Create independent secrets using your password manager or `openssl rand -hex 32`. The server creates the collection and indexes. Atlas project limits depend on the selected plan. YouTube Data API validation uses one videos request per batch of up to 50 IDs. Embedded playback needs public videos and is subject to YouTube availability, regional rights, browser playback restrictions and ads.
+
+## Moderate the mailbox
+
+Submissions begin pending. Review them through the protected moderation API. The recipient can report an approved letter, sending it back to the review list. The sender receives a deletion token kept on their device and can delete the submission from Saved letters. The database expires letters after 90 days. Device-local copies stay until the device owner removes them.
+
+```sh
+curl -fsS "$PUBLIC_URL/api/moderation" -H "Authorization: Bearer $MODERATOR_TOKEN"
+curl -fsS -X PATCH "$PUBLIC_URL/api/moderation/$LETTER_ID" \
+  -H "Authorization: Bearer $MODERATOR_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"status":"approved"}'
+```
+
+Use `{"status":"removed"}` to remove a letter from public distribution.
+
+## Maintain the music catalogue
+
+`frontend/catalogue.json` contains 300 distinct curated recordings across six stations. `title-checked` means the submitted ID and title were compared against public YouTube listings. `embeddable` and `unavailable` are derived from Data API status; regional restrictions and runtime failures can still affect an embeddable track. The site excludes unavailable and unverified imports. A successful public oEmbed check confirms the recording returned embeddable metadata at check time. Playback can still vary with location, browser, and YouTube policy.
+
+```sh
+npm run catalogue
+npm run catalogue -- --public /absolute/path/to/additions.json
+```
+
+Run the first command without flags or a key to check the catalogue schema and uniqueness. Pass `--public` to validate through YouTube’s public oEmbed endpoint without a key. Configure `YOUTUBE_DATA_API_KEY` to also fetch duration, publication status and country restrictions via the Data API. Additions are a JSON array containing `id` (the exact 11-character video ID), `title`, `artist`, `station`, `genre`, `era`, and `mood`. Valid station IDs are `classics`, `vintage`, `jazz`, `modern`, `silent`, and `lofi`. Review the returned YouTube titles and channels against the curated song titles and artists. The script atomically updates the catalogue only after successful validation.
+
+## Production
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Deploy the repository to a Node host that supports WebSockets and outbound connections to Atlas. Use `npm run build` as the build command and `npm start` as the start command. Set production environment variables on the host and configure HTTPS. Express serves the built website, assets, API and Socket.IO from one origin. Validate `/api/health` and configure a moderator before accepting public submissions.
+
+The listener count and rate limiter currently use process memory. Run a single application instance. Multiple replicas require shared presence and rate-limit storage plus the appropriate Socket.IO adapter and load-balancer routing.
+
+## Design and references
+
+The illustrated storefront, direct play control and optional weather mood in [Deluxe Salon Music](https://deluxesalonmusic.in/) informed the interaction design. The winter artworks are original to this project. The portraits and desktop scene are optimized WebP files exported from generated art. The radio uses the [YouTube IFrame API](https://developers.google.com/youtube/iframe_api_reference) and preserves the visible embed. The ambient soundtrack is synthesized in the browser and plays in a separate mode. Catalogue research used the [SiriusXM Billboard Holiday Countdown](https://www.siriusxm.com/blog/billboard-holiday-countdown) and public YouTube video listings.
