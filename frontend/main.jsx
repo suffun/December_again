@@ -308,7 +308,7 @@ function App() {
       {!!aside && <p className="quiet-note">{aside}</p>}
     </section>
     <section className="radio-area" aria-label="Christmas radio player">
-      {videoActive && <div className={isLocalRadio ? "video-cabinet video-mini" : "video-cabinet"}><div className="video-screen" ref={radio.host}/>{radio.message && <div className="video-message" role="status"><span>{radio.message}</span>{(!radio.ready || radio.message.includes('lost its signal')) && <button onClick={radio.retry}>Reconnect</button>}</div>}</div>}
+      {videoActive && <div className="video-cabinet video-mini"><div className="video-screen" ref={radio.host}/>{radio.message && <div className="video-message" role="status"><span>{radio.message}</span>{(!radio.ready || radio.message.includes('lost its signal')) && <button onClick={radio.retry}>Reconnect</button>}</div>}</div>}
       <div className="radio-console">
         <div className="radio-face">
           <button className="radio-caption" aria-label={`Change station: ${station.name}`} title="Change station" onClick={()=>setPanel('stations')}><i/><span>{station.fm ? `${station.fm} FM` : 'ALL STATIONS'}</span><span className="caption-line"/><AudioLines size={15} className={radio.playing?'signal-playing':''}/></button>
