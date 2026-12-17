@@ -11,7 +11,7 @@ import { About, IconButton, LetterPanel, Panel, Playlist, SavedLetters, SharePan
 import { connectPresence } from './presence.js'
 import './style.css'
 
-const tracks = catalogue.filter(song => ['title-checked', 'oembed-confirmed', 'embeddable'].includes(song.availability))
+const tracks = catalogue.filter(song => Boolean(song.audio))
 const trackById = new Map(tracks.map(track => [track.id, track]))
 const params = new URLSearchParams(location.search)
 const linkedSong = trackById.get(params.get('song'))
@@ -113,10 +113,6 @@ function useListeners(playing) {
   return { count, online }
 }
 
-const isLocalRadio = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-const previewWithoutVideo = isLocalRadio
-  && new URLSearchParams(location.search).get('preview') === 'no-video'
-
 function App() {
   const [stationId, setStationId] = useStored('station', linkedStation?.id || linkedSong?.station || stored('station', 'classics'))
   const [selection, setSelection] = useStored('selection', linkedSong?.id || stored('selection', null))
@@ -153,8 +149,7 @@ function App() {
   const recentTracks = useRef([])
   const queue = useMemo(() => orderTracks(items, shuffle ? firstForOrder.current : items[0]?.id, shuffle, recentTracks.current), [items, shuffle])
   const song = queue.find(item => item.id === selection) || queue[0]
-  const videoMounted = !previewWithoutVideo
-  const radio = useRadio({ mounted: videoMounted, active, queue, selection: song?.id, onSelection: setSelection, volume, muted, repeat })
+  const radio = useRadio({ queue, selection: song?.id, onSelection: setSelection, volume, muted, repeat })
   const { count, online } = useListeners(radio.playing)
   useEffect(() => {
     if (radio.playing && song?.id) {
@@ -336,11 +331,10 @@ function App() {
       </button>
     </section>
     <section className="radio-area" aria-label="Christmas radio player">
-      {videoMounted && <div className="video-cabinet video-mini"><div className="video-screen" ref={radio.host} /></div>}
-      {videoMounted && radio.message ? (
+      {radio.message ? (
         <div className="video-message" role="status">
           <span>{radio.message}</span>
-          {(!radio.ready || radio.message.includes('lost its signal')) && <button onClick={radio.retry}>Reconnect</button>}
+          <button onClick={radio.retry}>Retry</button>
         </div>
       ) : <div className="notice" role="status">{notice}</div>}
       <div className="radio-console">

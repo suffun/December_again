@@ -1,239 +1,172 @@
 import { useEffect, useRef, useState } from 'react'
 
-let pendingAPI
-function getAPI() {
-  if (window.YT?.Player) return Promise.resolve(window.YT)
-  if (pendingAPI) return pendingAPI
-  pendingAPI = new Promise((resolve,reject) => {
-    const script = document.createElement('script')
-    const timer = setTimeout(fail,12000)
-    function fail() {
-      clearTimeout(timer)
-      script.remove()
-      reject(new Error('YouTube could not connect.'))
-    }
-    window.onYouTubeIframeAPIReady = () => {
-      clearTimeout(timer)
-      resolve(window.YT)
-    }
-    script.src = 'https://www.youtube.com/iframe_api'
-    script.onerror = fail
-    document.head.append(script)
-  }).catch(error => { pendingAPI = undefined; throw error })
-  return pendingAPI
-}
-
 export function stored(key, fallback) {
   try { return JSON.parse(localStorage.getItem(`december.${key}`)) ?? fallback }
   catch { return fallback }
 }
 
 export function useStored(key, initial) {
-  const [value,setValue] = useState(() => stored(key,initial))
+  const [value, setValue] = useState(() => stored(key, initial))
   useEffect(() => {
-    try { localStorage.setItem(`december.${key}`,JSON.stringify(value)) } catch {}
-  }, [key,value])
-  return [value,setValue]
+    try { localStorage.setItem(`december.${key}`, JSON.stringify(value)) } catch {}
+  }, [key, value])
+  return [value, setValue]
 }
 
 export function timeLabel(seconds) {
-  const value = Math.max(0,Math.floor(seconds || 0))
-  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2,'0')}`
+  const value = Math.max(0, Math.floor(seconds || 0))
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`
 }
 
-export function useRadio({mounted = true, active, queue, selection, onSelection, volume, muted, repeat}) {
-  const host = useRef(null)
-  const player = useRef(null)
-  const latest = useRef(null)
-  const errors = useRef(0)
-  const playIntent = useRef(Boolean(active))
+export function useRadio({ queue, selection, onSelection, volume, muted, repeat }) {
+  const audioRef = useRef(null)
+  const latest = useRef({ queue, selection, onSelection, repeat })
+  const playIntent = useRef(false)
   const currentId = useRef(null)
-  const playlistSpan = useRef({start:0,end:0})
-  const lastPlayingAt = useRef(0)
-  const ignorePreviousEnd = useRef(false)
-  const [ready,setReady] = useState(false)
-  const [playing,setPlaying] = useState(false)
-  const [blocked,setBlocked] = useState(false)
-  const [clock,setClock] = useState({time:0,duration:0})
-  const [message,setMessage] = useState('')
-  const [attempt,retry] = useState(0)
-  latest.current = {queue,selection,onSelection,volume,muted,repeat}
+  const [playing, setPlaying] = useState(false)
+  const [clock, setClock] = useState({ time: 0, duration: 0 })
+  const [message, setMessage] = useState('')
+  latest.current = { queue, selection, onSelection, repeat }
 
-  function applyQueue(api,forcePlay,requestedIndex) {
-    const {queue,selection} = latest.current
-    if (!queue.length) {
-      api.stopVideo()
+  function getAudio() {
+    if (!audioRef.current) {
+      const audio = new Audio()
+      audio.preload = 'metadata'
+      audioRef.current = audio
+    }
+    return audioRef.current
+  }
+
+  function currentSong() {
+    const { queue: items, selection: id } = latest.current
+    return items.find(song => song.id === id) || items[0] || null
+  }
+
+  function startAudio(audio) {
+    const promise = audio.play()
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch(error => {
+        if (error?.name === 'AbortError') return
+        setPlaying(false)
+        setMessage('Press Play to start listening.')
+      })
+    }
+  }
+
+  function loadSong(song, autoplay) {
+    const audio = getAudio()
+    if (!song?.audio) {
+      audio.pause()
+      currentId.current = null
+      setPlaying(false)
       setMessage('This station is quiet for now.')
       return
     }
-    const index = requestedIndex ?? Math.max(0,queue.findIndex(song => song.id === selection))
-    const batchSize = 35
-    const start = Math.floor(index/batchSize)*batchSize
-    const playlist = queue.slice(start,start+batchSize).map(song => song.id)
-    playlistSpan.current = {start,end:start+playlist.length}
-    const position = index-start
-    currentId.current = queue[index].id
-    ignorePreviousEnd.current = false
-    setClock({time:0,duration:0})
-    if (forcePlay) api.loadPlaylist(playlist,position,0)
-    else api.cuePlaylist(playlist,position,0)
-    api.setLoop(false)
-  }
-
-  function jump(api,index) {
-    const {start,end} = playlistSpan.current
-    currentId.current = latest.current.queue[index].id
-    if (index >= start && index < end) api.playVideoAt(index-start)
-    else applyQueue(api,true,index)
-  }
-
-  function currentIndex(api) {
-    const {start,end} = playlistSpan.current
-    const position = api.getPlaylistIndex?.()
-    if (Number.isInteger(position) && position >= 0 && start+position < end) return start+position
-    return latest.current.queue.findIndex(song => song.id === currentId.current)
-  }
-
-  useEffect(() => {
-    if (!mounted || !host.current) return
-    let alive = true
-    let api
-    let timeout
-    setReady(false)
-    setPlaying(false)
-    setBlocked(false)
-    setMessage('')
-    const mount = document.createElement('div')
-    host.current.replaceChildren(mount)
-    getAPI().then(YT => {
-      if (!alive) return
-      timeout = setTimeout(() => {if (alive) setMessage('YouTube is taking a little longer. Try reconnecting.')},14000)
-      api = new YT.Player(mount,{
-        width:'100%',height:'100%',
-        playerVars:{playsinline:1,controls:1,rel:0,origin:location.origin},
-        events:{
-          onReady({target}) {
-            if (!alive) return
-            clearTimeout(timeout)
-            player.current = target
-            target.setVolume(latest.current.volume)
-            if (latest.current.muted) target.mute()
-            setReady(true)
-            setMessage('')
-          },
-          onStateChange({target,data}) {
-            if (!alive) return
-            setPlaying(data === YT.PlayerState.PLAYING)
-            if (data === YT.PlayerState.PLAYING) {
-              lastPlayingAt.current = Date.now()
-              const id = target.getVideoData()?.video_id
-              if (latest.current.queue.some(song => song.id === id)) {
-                currentId.current = id
-                latest.current.onSelection(id)
-              }
-              ignorePreviousEnd.current = false
-              setBlocked(false)
-              setMessage('')
-            }
-            if (data === YT.PlayerState.ENDED && !ignorePreviousEnd.current && currentId.current) {
-              const {queue,repeat} = latest.current
-              const index = queue.findIndex(song => song.id === currentId.current)
-              if (index < 0) return
-              if (repeat === 'one') jump(target,index)
-              else if (index === playlistSpan.current.end-1) {
-                if (index+1 < queue.length) jump(target,index+1)
-                else if (repeat === 'all') jump(target,0)
-              }
-            }
-          },
-          onAutoplayBlocked() {
-            if (alive) {
-              setPlaying(false)
-              setMessage('Press Play on the radio to start listening.')
-            }
-          },
-          onError({target}) {
-            if (!alive) return
-            setPlaying(false)
-            const max = Math.min(latest.current.queue.length-1,5)
-            if (errors.current++ >= max) {
-              ignorePreviousEnd.current = true
-              target.stopVideo()
-              setMessage('This station lost its signal. Choose a track or try reconnecting.')
-              return
-            }
-            setMessage('Looks like this record is scratched. Finding another one…')
-            const index = currentIndex(target)
-            jump(target,(index+1)%latest.current.queue.length)
-          },
-        },
-      })
-    }).catch(error => { if (alive) setMessage(error.message) })
-    return () => {
-      alive = false
-      clearTimeout(timeout)
-      player.current = null
-      api?.destroy()
+    const targetSrc = new URL(song.audio, location.origin).href
+    if (audio.src !== targetSrc) {
+      audio.src = song.audio
+      currentId.current = song.id
+      setClock({ time: 0, duration: song.duration || 0 })
     }
-  },[mounted,attempt])
+    setMessage('')
+    if (autoplay) startAudio(audio)
+  }
 
   useEffect(() => {
-    if (!ready || !player.current) return
-    errors.current = 0
-    applyQueue(player.current,playIntent.current)
-  },[ready,queue])
-
-  useEffect(() => {
-    const api = player.current
-    if (!ready || !api) return
-    api.setVolume(volume)
-    if (muted) api.mute()
-    else api.unMute()
-  }, [ready, volume, muted])
-
-  useEffect(() => {
-    if (!ready) return
-    const timer = setInterval(() => {
-      const api = player.current
-      if (!api) return
-      setClock({time:api.getCurrentTime() || 0,duration:api.getDuration() || 0})
-      if (lastPlayingAt.current && Date.now()-lastPlayingAt.current > 5000 && api.getPlayerState() === 1) {
-        errors.current = 0
-        lastPlayingAt.current = 0
+    const audio = getAudio()
+    const onPlay = () => {
+      setPlaying(true)
+      setMessage('')
+    }
+    const onPause = () => setPlaying(false)
+    const onTime = () => {
+      setClock({
+        time: audio.currentTime || 0,
+        duration: Number.isFinite(audio.duration) ? audio.duration : (currentSong()?.duration || 0),
+      })
+    }
+    const onError = () => {
+      setPlaying(false)
+      setMessage('Unable to load this track. Try skipping to the next one.')
+    }
+    const onEnded = () => {
+      const { queue: items, repeat: mode, onSelection: select } = latest.current
+      if (!items.length) return
+      if (mode === 'one') {
+        audio.currentTime = 0
+        startAudio(audio)
+        return
       }
-    },350)
-    return () => clearInterval(timer)
-  },[ready])
+      const index = items.findIndex(song => song.id === currentId.current)
+      const nextIndex = index + 1
+      if (nextIndex < items.length) {
+        playIntent.current = true
+        select(items[nextIndex].id)
+      } else if (mode === 'all') {
+        playIntent.current = true
+        select(items[0].id)
+      } else {
+        playIntent.current = false
+        setPlaying(false)
+      }
+    }
+
+    audio.addEventListener('play', onPlay)
+    audio.addEventListener('pause', onPause)
+    audio.addEventListener('timeupdate', onTime)
+    audio.addEventListener('loadedmetadata', onTime)
+    audio.addEventListener('error', onError)
+    audio.addEventListener('ended', onEnded)
+    return () => {
+      audio.removeEventListener('play', onPlay)
+      audio.removeEventListener('pause', onPause)
+      audio.removeEventListener('timeupdate', onTime)
+      audio.removeEventListener('loadedmetadata', onTime)
+      audio.removeEventListener('error', onError)
+      audio.removeEventListener('ended', onEnded)
+      audio.pause()
+    }
+  }, [])
+
+  useEffect(() => {
+    const audio = getAudio()
+    audio.volume = Math.max(0, Math.min(1, volume / 100))
+    audio.muted = Boolean(muted)
+  }, [volume, muted])
+
+  useEffect(() => {
+    loadSong(currentSong(), playIntent.current)
+  }, [queue, selection])
 
   function choose(id) {
-    const index = queue.findIndex(song => song.id === id)
-    if (index < 0) return
-    onSelection(id)
-    errors.current = 0
-    ignorePreviousEnd.current = false
+    const song = queue.find(item => item.id === id)
+    if (!song) return
     playIntent.current = true
-    if (player.current) jump(player.current,index)
+    onSelection(id)
+    loadSong(song, true)
   }
 
   function step(direction) {
-    errors.current = 0
-    playIntent.current = true
-    const api = player.current
-    if (!api || !queue.length) return
-    let index = currentIndex(api)+direction
-    if (repeat !== 'off') index = (index+queue.length)%queue.length
-    if (index >= 0 && index < queue.length) jump(api,index)
+    if (!queue.length) return
+    const index = Math.max(0, queue.findIndex(song => song.id === (currentId.current || selection)))
+    let nextIndex = index + direction
+    if (repeat !== 'off') nextIndex = (nextIndex + queue.length) % queue.length
+    if (nextIndex >= 0 && nextIndex < queue.length) {
+      playIntent.current = true
+      const song = queue[nextIndex]
+      onSelection(song.id)
+      loadSong(song, true)
+    }
   }
 
   function pause() {
     playIntent.current = false
-    player.current?.pauseVideo()
+    audioRef.current?.pause()
   }
 
   function play() {
     playIntent.current = true
-    errors.current = 0
-    if (ready && player.current) player.current.playVideo()
+    loadSong(currentSong(), true)
   }
 
   function toggle() {
@@ -241,7 +174,31 @@ export function useRadio({mounted = true, active, queue, selection, onSelection,
     else play()
   }
 
-  return {host, playing, ready, blocked, clock, message, choose, play, toggle, pause, step,
-    retry:() => {errors.current=0;playIntent.current=true;setBlocked(false);retry(value => value+1)},
-    seek:value => player.current?.seekTo(value,true)}
+  function seek(value) {
+    const audio = audioRef.current
+    if (!audio) return
+    audio.currentTime = value
+    setClock(prev => ({ ...prev, time: value }))
+  }
+
+  function retry() {
+    playIntent.current = true
+    const audio = getAudio()
+    audio.load()
+    loadSong(currentSong(), true)
+  }
+
+  return {
+    playing,
+    ready: queue.length > 0,
+    clock,
+    message,
+    choose,
+    play,
+    toggle,
+    pause,
+    step,
+    retry,
+    seek,
+  }
 }
