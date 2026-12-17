@@ -1,6 +1,10 @@
 # December, Again
 
-An illustrated Christmas radio and a moderated, account-free mailbox. React and Vite serve the interface. Express handles the letter API and serves the production build. Socket.IO tracks playback presence. Mongoose stores letters in MongoDB.
+[🎄 Listen to December, Again](https://go.snowfm.workers.dev/)
+
+Pick a Christmas station, watch the snow fall, and exchange anonymous letters with strangers. No account needed.
+
+**Coming from X?** Open the link in any browser outside the X app to play music.
 
 ## Local development
 
