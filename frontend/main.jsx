@@ -306,6 +306,11 @@ function App() {
         <span className="toolbar-divider" />
         <IconButton className="desktop-icon" icon={fullscreen ? Minimize : Expand} label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFullscreen} />
         <IconButton icon={Share2} label="Share December" onClick={() => setPanel('share')} />
+        <a className="icon-button" href="https://x.com/sufiyan_404" target="_blank" rel="noopener noreferrer" title="Follow @sufiyan_404 on X" aria-label="Follow @sufiyan_404 on X">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M18.9 2H22l-7.6 8.7L23.3 22h-7L10.8 15l-6.1 7H1.5l7.8-8.9L.8 2H8l5 6.5L18.9 2Zm-1.5 18h2L6.9 3.9H4.7L17.4 20Z" fillRule="evenodd"/>
+          </svg>
+        </a>
         <IconButton icon={CircleHelp} label="About" onClick={() => setPanel('about')} />
       </nav>
     </header>
@@ -330,7 +335,13 @@ function App() {
       </button>
     </section>
     <section className="radio-area" aria-label="Christmas radio player">
-      {videoActive && <div className="video-cabinet video-mini"><div className="video-screen" ref={radio.host} />{radio.message && <div className="video-message" role="status"><span>{radio.message}</span>{(!radio.ready || radio.message.includes('lost its signal')) && <button onClick={radio.retry}>Reconnect</button>}</div>}</div>}
+      {videoActive && <div className="video-cabinet video-mini"><div className="video-screen" ref={radio.host} /></div>}
+      {videoActive && radio.message ? (
+        <div className="video-message" role="status">
+          <span>{radio.message}</span>
+          {(!radio.ready || radio.message.includes('lost its signal')) && <button onClick={radio.retry}>Reconnect</button>}
+        </div>
+      ) : <div className="notice" role="status">{notice}</div>}
       <div className="radio-console">
         <div className="radio-face">
           <button className="radio-caption" aria-label={`Change station: ${station.name}`} title="Change station" onClick={() => setPanel('stations')}><i /><span>{station.fm ? `${station.fm} FM` : 'ALL STATIONS'}</span><span className="caption-line" /><AudioLines size={15} className={radio.playing ? 'signal-playing' : ''} /></button>
@@ -362,7 +373,6 @@ function App() {
         </div>
       </div>
     </section>
-    <div className="notice" role="status">{notice}</div>
     {panel && <Panel key={panel} name={panel} title={panelTitle[panel]} close={() => setPanel(null)} paper={panel === 'letters'} reduced={reduced}>
       {panel === 'stations' && <StationPanel station={station} tune={tune} />}
       {panel === 'playlist' && <Playlist songs={queue} {...listProps} />}
