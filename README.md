@@ -60,7 +60,7 @@ npm start
 
 Deploy the repository to a Node host that supports WebSockets and outbound connections to Atlas. Use `npm run build` as the build command and `npm start` as the start command. Set production environment variables on the host and configure HTTPS. Express serves the built website, assets, API and Socket.IO from one origin. Validate `/api/health` and configure a moderator before accepting public submissions.
 
-The listener count and rate limiter currently use process memory. Run a single application instance. Multiple replicas require shared presence and rate-limit storage plus the appropriate Socket.IO adapter and load-balancer routing.
+On the Express server, the listener count and rate limiter use process memory. Run a single application instance. Multiple replicas require shared presence and rate-limit storage plus the appropriate Socket.IO adapter and load-balancer routing.
 
 ## Design and references
 
@@ -69,11 +69,15 @@ The illustrated storefront, direct play control and optional weather mood in [De
 
 ## Cloudflare production
 
-Production runs on Cloudflare Workers with D1 storage. Run `npm run deploy` to build and publish, and `npx wrangler d1 migrations apply december-again --remote` for schema updates.
+Production runs on Cloudflare Workers with D1 storage. Apply the additive delivery index first with `npx wrangler d1 migrations apply december-again --remote`. Then `npm run deploy` builds and publishes the Worker and its SQLite Durable Object migration. Keep both rate limiter namespaces and the PRESENCE binding configured.
 
 The Worker uses encrypted `SESSION_SECRET` and `MODERATOR_TOKEN` bindings. The owner’s local backup is `.production-secrets.json`, excluded from Git. Keep that file private and preserve the session secret across deployments.
 
-The production online count refreshes every 30 seconds and expires disconnected tabs after 75 seconds. Letters retain the moderation API above and expire after 90 days, with hourly cleanup. Only flagged submissions require manual approval. Local Node development continues to use MongoDB and Socket.IO.
+Production presence uses WebSockets across 16 Durable Objects. Each counts unique browser IDs across tabs and publishes a summary every 30 seconds while occupied. Changes trigger an earlier update within the affected shard. The totals object ignores summaries older than 75 seconds. No listener heartbeats touch D1. Tabs opened before the upgrade need a refresh to reconnect. General API throttling runs per Cloudflare location, with independent D1 limits for submissions and reactions. Random delivery seeks from a random ID and wraps around, so eligible letters can have different selection probabilities.
+
+For a local WebSocket check, run `npm run build:cloudflare`, `npx wrangler d1 migrations apply december-again --local`, then `npx wrangler dev --local --var SESSION_SECRET:local-only`. The disposable Express preview instead uses the legacy HTTP counter. The automated 10,000-visitor test simulates socket attachments and broadcasts, not network traffic. Verify plan quotas and load-test a staging deployment before planning for sustained peak traffic.
+
+Letters retain the moderation API above and expire after 90 days, with hourly cleanup. Only flagged submissions require manual approval. Local Node development continues to use MongoDB and Socket.IO.
 
 ## Isolated preview and tests
 
