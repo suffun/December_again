@@ -148,8 +148,8 @@ export function useRadio({mounted = true, active, queue, selection, onSelection,
           },
           onAutoplayBlocked() {
             if (alive) {
-              setBlocked(true)
-              setMessage('Tap the player above to start listening.')
+              setPlaying(false)
+              setMessage('Press Play on the radio to start listening.')
             }
           },
           onError({target}) {

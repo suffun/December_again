@@ -336,7 +336,7 @@ function App() {
       </button>
     </section>
     <section className="radio-area" aria-label="Christmas radio player">
-      {videoMounted && <div className={radio.blocked ? 'video-cabinet' : 'video-cabinet video-mini'}><div className="video-screen" ref={radio.host} /></div>}
+      {videoMounted && <div className="video-cabinet video-mini"><div className="video-screen" ref={radio.host} /></div>}
       {videoMounted && radio.message ? (
         <div className="video-message" role="status">
           <span>{radio.message}</span>
