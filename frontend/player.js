@@ -41,18 +41,19 @@ export function timeLabel(seconds) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2,'0')}`
 }
 
-export function useRadio({active,queue,selection,onSelection,volume,muted,repeat}) {
+export function useRadio({mounted = true, active, queue, selection, onSelection, volume, muted, repeat}) {
   const host = useRef(null)
   const player = useRef(null)
   const latest = useRef(null)
   const errors = useRef(0)
-  const playIntent = useRef(true)
+  const playIntent = useRef(Boolean(active))
   const currentId = useRef(null)
   const playlistSpan = useRef({start:0,end:0})
   const lastPlayingAt = useRef(0)
   const ignorePreviousEnd = useRef(false)
   const [ready,setReady] = useState(false)
   const [playing,setPlaying] = useState(false)
+  const [blocked,setBlocked] = useState(false)
   const [clock,setClock] = useState({time:0,duration:0})
   const [message,setMessage] = useState('')
   const [attempt,retry] = useState(0)
@@ -94,16 +95,13 @@ export function useRadio({active,queue,selection,onSelection,volume,muted,repeat
   }
 
   useEffect(() => {
-    getAPI().catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    if (!active || !host.current) return
+    if (!mounted || !host.current) return
     let alive = true
     let api
     let timeout
     setReady(false)
     setPlaying(false)
+    setBlocked(false)
     setMessage('')
     const mount = document.createElement('div')
     host.current.replaceChildren(mount)
@@ -134,6 +132,7 @@ export function useRadio({active,queue,selection,onSelection,volume,muted,repeat
                 latest.current.onSelection(id)
               }
               ignorePreviousEnd.current = false
+              setBlocked(false)
               setMessage('')
             }
             if (data === YT.PlayerState.ENDED && !ignorePreviousEnd.current && currentId.current) {
@@ -148,7 +147,10 @@ export function useRadio({active,queue,selection,onSelection,volume,muted,repeat
             }
           },
           onAutoplayBlocked() {
-            if (alive) setMessage('Press play to start listening.')
+            if (alive) {
+              setBlocked(true)
+              setMessage('Tap the player above to start listening.')
+            }
           },
           onError({target}) {
             if (!alive) return
@@ -173,7 +175,7 @@ export function useRadio({active,queue,selection,onSelection,volume,muted,repeat
       player.current = null
       api?.destroy()
     }
-  },[active,attempt])
+  },[mounted,attempt])
 
   useEffect(() => {
     if (!ready || !player.current) return
@@ -228,16 +230,18 @@ export function useRadio({active,queue,selection,onSelection,volume,muted,repeat
     player.current?.pauseVideo()
   }
 
-  function toggle() {
-    if (playing) pause()
-    else {
-      playIntent.current = true
-      errors.current = 0
-      player.current?.playVideo()
-    }
+  function play() {
+    playIntent.current = true
+    errors.current = 0
+    if (ready && player.current) player.current.playVideo()
   }
 
-  return {host, playing, ready, clock, message, choose, toggle, pause, step,
-    retry:() => {errors.current=0;playIntent.current=true;retry(value => value+1)},
+  function toggle() {
+    if (playing) pause()
+    else play()
+  }
+
+  return {host, playing, ready, blocked, clock, message, choose, play, toggle, pause, step,
+    retry:() => {errors.current=0;playIntent.current=true;setBlocked(false);retry(value => value+1)},
     seek:value => player.current?.seekTo(value,true)}
 }

@@ -153,8 +153,8 @@ function App() {
   const recentTracks = useRef([])
   const queue = useMemo(() => orderTracks(items, shuffle ? firstForOrder.current : items[0]?.id, shuffle, recentTracks.current), [items, shuffle])
   const song = queue.find(item => item.id === selection) || queue[0]
-  const videoActive = active && !previewWithoutVideo
-  const radio = useRadio({ active: videoActive, queue, selection: song?.id, onSelection: setSelection, volume, muted, repeat })
+  const videoMounted = !previewWithoutVideo
+  const radio = useRadio({ mounted: videoMounted, active, queue, selection: song?.id, onSelection: setSelection, volume, muted, repeat })
   const { count, online } = useListeners(radio.playing)
   useEffect(() => {
     if (radio.playing && song?.id) {
@@ -225,6 +225,7 @@ function App() {
   function start() {
     stopAmbient()
     setActive(true)
+    radio.play()
   }
   function toggleMusic() {
     if (!active) start()
@@ -335,8 +336,8 @@ function App() {
       </button>
     </section>
     <section className="radio-area" aria-label="Christmas radio player">
-      {videoActive && <div className="video-cabinet video-mini"><div className="video-screen" ref={radio.host} /></div>}
-      {videoActive && radio.message ? (
+      {videoMounted && <div className={radio.blocked ? 'video-cabinet' : 'video-cabinet video-mini'}><div className="video-screen" ref={radio.host} /></div>}
+      {videoMounted && radio.message ? (
         <div className="video-message" role="status">
           <span>{radio.message}</span>
           {(!radio.ready || radio.message.includes('lost its signal')) && <button onClick={radio.retry}>Reconnect</button>}
