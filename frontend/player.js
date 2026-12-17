@@ -94,13 +94,17 @@ export function useRadio({active,queue,selection,onSelection,volume,muted,repeat
   }
 
   useEffect(() => {
-    if (!active) return
+    getAPI().catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!active || !host.current) return
     let alive = true
     let api
     let timeout
     setReady(false)
     setPlaying(false)
-    setMessage('Tuning in…')
+    setMessage('')
     const mount = document.createElement('div')
     host.current.replaceChildren(mount)
     getAPI().then(YT => {

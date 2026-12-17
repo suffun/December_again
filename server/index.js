@@ -1,3 +1,4 @@
+import { moderateLetter } from '../shared/moderation.js'
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
 import mongoose from 'mongoose'
@@ -43,10 +44,16 @@ const reactionLimit = limit(30,15*60_000)
 const validId = (req,res,next) => mongoose.isObjectIdOrHexString(req.params.id) ? next() : res.sendStatus(404)
 
 app.use('/api',(_req,res,next) => {res.set('Cache-Control','no-store');next()},commonLimit)
+if (!process.env.MONGODB_URI && process.env.NODE_ENV !== 'production') {
+  const {openLocalMailbox} = await import('./local-mailbox.js')
+  const mailbox = await openLocalMailbox()
+  app.use(['/api/health','/api/letters','/api/moderation'],mailbox.handle)
+  server.once('close',()=>mailbox.close())
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>io.close())
+  console.log('Persistent local mailbox ready')
+}
 app.get('/api/health',(_req,res) => res.json({letters:ready(),presence:true}))
 app.use('/api/letters',(_req,res,next) => ready() ? next() : res.status(503).json({error:'The mailbox is offline right now.'}))
-const personalInfo = /https?:|www\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|(?:\d[ .()+-]*){7,}|(?:^|\s)@[\w.]+|\b(?:discord\.gg|t\.me|bit\.ly)\b|\b\d{1,6}\s+[\p{L} ]{2,35}\s(?:street|road|avenue|lane|drive|boulevard)\b/iu
-const abuse = /\b(?:fuck(?:ing)?|bitch|cunt|kike|nigg(?:er|a)|faggot|kill yourself)\b/iu
 
 app.post('/api/letters',submissionLimit,async (req,res) => {
   const {body,country='',session,shareable=false,website=''} = req.body ?? {}
@@ -56,13 +63,14 @@ app.post('/api/letters',submissionLimit,async (req,res) => {
   const origin = country.normalize('NFKC').trim()
   if ([...normalized].length<20 || [...normalized].length>500 || (origin && !/^[\p{L}\p{M} .’'-]{2,60}$/u.test(origin)))
     return res.status(400).json({error:'Write between 20 and 500 characters and check the optional country.'})
-  if (personalInfo.test(normalized) || abuse.test(normalized) || abuse.test(origin) || /[<>]/.test(normalized))
+  const status = moderateLetter(normalized,origin)
+  if (status==='rejected')
     return res.status(400).json({error:'Please remove links, personal details, markup or abusive language.'})
   const deleteToken = randomBytes(32).toString('base64url')
   try {
-    const doc = await Letter.create({body:normalized,country:origin,shareable,author:authorKey(session),
+    const doc = await Letter.create({status,body:normalized,country:origin,shareable,author:authorKey(session),
       digest:hash(normalized.toLowerCase().replace(/\s+/g,' ')),token:hash(deleteToken),expiresAt:new Date(Date.now()+90*86400_000)})
-    res.status(201).json({id:doc.id,deleteToken,status:'pending'})
+    res.status(201).json({id:doc.id,deleteToken,status})
   } catch (error) {
     if (error.code !== 11000) throw error
     res.status(409).json({error:'This letter has already been posted.'})
@@ -74,7 +82,7 @@ app.post('/api/letters/random',async (req,res) => {
   const match = { status:'approved', author:{$ne:authorKey(session)}, expiresAt:{$gt:new Date()},
     _id:{$nin:exclude.slice(0,30).filter(id => typeof id === 'string' && mongoose.isObjectIdOrHexString(id)).map(id => new mongoose.Types.ObjectId(id))} }
   let [doc] = await Letter.aggregate([{$match:match},{$sample:{size:1}}])
-  if (!doc && match._id.$nin.length) {
+  if (!doc && match._id.$nin.length>1) {
     match._id.$nin = match._id.$nin.slice(0,1)
     ;[doc] = await Letter.aggregate([{$match:match},{$sample:{size:1}}])
   }
@@ -90,7 +98,7 @@ app.post('/api/letters/:id/:action',reactionLimit,validId,async (req,res) => {
   if (!['hugs','reports'].includes(field) || typeof session !== 'string' || !identity.test(session)) return res.sendStatus(400)
   const author = authorKey(session)
   const doc = await Letter.findOneAndUpdate({_id:req.params.id,status:'approved',expiresAt:{$gt:new Date()},author:{$ne:author},[field]:{$ne:author},[`${field}.999`]:{$exists:false}},
-    {$addToSet:{[field]:author}},{returnDocument:'after'})
+    {$addToSet:{[field]:author},...(field==='reports'?{$set:{status:'pending'}}:{})},{returnDocument:'after'})
   res.json({recorded:Boolean(doc),hugs:field==='hugs' && doc ? doc.hugs.length : undefined})
 })
 app.delete('/api/letters/:id',validId,async(req,res) => {

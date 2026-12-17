@@ -1,5 +1,4 @@
-const personalInfo = /https?:|www\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|(?:\d[ .()+-]*){7,}|(?:^|\s)@[\w.]+|\b(?:discord\.gg|t\.me|bit\.ly)\b|\b\d{1,6}\s+[\p{L} ]{2,35}\s(?:street|road|avenue|lane|drive|boulevard)\b/iu
-const abuse = /\b(?:fuck(?:ing)?|bitch|cunt|kike|nigg(?:er|a)|faggot|kill yourself)\b/iu
+import { moderateLetter } from '../shared/moderation.js'
 
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto'
 
@@ -61,17 +60,18 @@ async function api(request,env) {
   if(typeof body!=='string' || !session || typeof country!=='string' || typeof shareable!=='boolean' || website) return empty(400)
   const normalized=body.normalize('NFKC').trim(), origin=country.normalize('NFKC').trim()
   if([...normalized].length<20 || [...normalized].length>500 || (origin && !/^[\p{L}\p{M} .’'-]{2,60}$/u.test(origin))) return json({error:'Write between 20 and 500 characters and check the optional country.'},400)
-  if(personalInfo.test(normalized) || abuse.test(normalized) || abuse.test(origin) || /[<>]/.test(normalized)) return json({error:'Please remove links, personal details, markup or abusive language.'},400)
+  const status=moderateLetter(normalized,origin)
+  if(status==='rejected') return json({error:'Please remove links, personal details, markup or abusive language.'},400)
   const id=randomBytes(12).toString('hex'),deleteToken=randomBytes(32).toString('base64url')
-  const result=await db.prepare('INSERT OR IGNORE INTO letters(id,body,country,shareable,author,digest,token,createdAt,expiresAt) VALUES (?,?,?,?,?,?,?,?,?)').bind(id,normalized,origin,Number(shareable),authorKey(session),hash(normalized.toLowerCase().replace(/\s+/g,' ')),hash(deleteToken),now,now+90*86400000).run()
-  return result.meta.changes?json({id,deleteToken,status:'pending'},201):json({error:'This letter has already been posted.'},409)
+  const result=await db.prepare('INSERT OR IGNORE INTO letters(id,body,country,shareable,author,digest,token,createdAt,expiresAt,status) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(id,normalized,origin,Number(shareable),authorKey(session),hash(normalized.toLowerCase().replace(/\s+/g,' ')),hash(deleteToken),now,now+90*86400000,status).run()
+  return result.meta.changes?json({id,deleteToken,status},201):json({error:'This letter has already been posted.'},409)
  }
  if(path==='/api/letters/random' && request.method==='POST') {
   if(!session || !Array.isArray(data.exclude??[])) return empty(400)
   let exclude=(data.exclude||[]).slice(0,30).filter(id=>typeof id==='string' && validId.test(id))
-  const pick=ids=>db.prepare(select+" WHERE status='approved' AND expiresAt>? AND author<>?"+(ids.length?' AND id NOT IN ('+ids.map(()=>'?').join(',')+')':'')+' ORDER BY RANDOM() LIMIT 1').bind(now,authorKey(session),...ids).first()
+  const pick=ids=>db.prepare(select+" WHERE l.id=(SELECT id FROM letters WHERE status='approved' AND expiresAt>? AND author<>?"+(ids.length?' AND id NOT IN ('+ids.map(()=>'?').join(',')+')':'')+' ORDER BY RANDOM() LIMIT 1)').bind(now,authorKey(session),...ids).first()
   let row=await pick(exclude)
-  if(!row && exclude.length) row=await pick(exclude.slice(0,1))
+  if(!row && exclude.length>1) row=await pick(exclude.slice(0,1))
   return json({letter:publicLetter(row)})
  }
  const match=path.match(/^\/api\/letters\/([a-f0-9]{24})(?:\/(share|hug|report))?$/i)
@@ -90,8 +90,14 @@ async function api(request,env) {
   if(!session) return empty(400)
   if(!await rate(db,'reaction:'+ip,30,900)) return empty(429)
   const author=authorKey(session)
-  const result=await db.prepare("INSERT OR IGNORE INTO reactions(letter,author,kind) SELECT id,?,? FROM letters WHERE id=? AND status='approved' AND expiresAt>? AND author<>? AND (SELECT COUNT(*) FROM reactions WHERE letter=? AND kind=?)<1000").bind(author,action,id,now,author,id,action).run()
-  const count=await db.prepare("SELECT COUNT(*) AS hugs FROM reactions WHERE letter=? AND kind='hug'").bind(id).first()
+  const insert=db.prepare("INSERT OR IGNORE INTO reactions(letter,author,kind) SELECT id,?,? FROM letters WHERE id=? AND status='approved' AND expiresAt>? AND author<>? AND (SELECT COUNT(*) FROM reactions WHERE letter=? AND kind=?)<1000").bind(author,action,id,now,author,id,action)
+  if(action==='report') {
+   // Hide reported letters from both random delivery and public links until review.
+   const [result]=await db.batch([insert,db.prepare("UPDATE letters SET status='pending' WHERE id=? AND status='approved' AND EXISTS(SELECT 1 FROM reactions WHERE letter=? AND kind='report')").bind(id,id)])
+   return json({recorded:!!result.meta.changes})
+  }
+  const [result,counts]=await db.batch([insert,db.prepare("SELECT COUNT(*) AS hugs FROM reactions WHERE letter=? AND kind='hug'").bind(id)])
+  const count=counts.results[0]
   return json({recorded:!!result.meta.changes,...(action==='hug'?count:{})})
  }
  return empty(404)

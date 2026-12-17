@@ -8,11 +8,10 @@ Use Node.js 24 or newer.
 
 ```sh
 npm ci
-cp .env.example .env
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173). The API runs on port 3001. Vite proxies API and Socket.IO requests there. The radio, soundtrack, favorites and postcard features work without a database or YouTube Data API key. Without MongoDB, the mailbox shows an offline message.
+Open [localhost:5173](http://localhost:5173). The API runs on port 3001. Vite proxies API and Socket.IO requests there. The radio, soundtrack, favorites and postcard features work without a database or YouTube Data API key. When MONGODB_URI is unset, local development and npm start use an isolated D1 database in .wrangler/local-mailbox. Letters persist across restarts. No .env file is required. The local data is separate from the live Cloudflare mailbox. The fallback is disabled when NODE_ENV=production.
 
 ## Environment
 
@@ -28,7 +27,7 @@ For Atlas, create a database user with read and write access to the application 
 
 ## Moderate the mailbox
 
-Submissions begin pending. Review them through the protected moderation API. The recipient can report an approved letter, sending it back to the review list. The sender receives a deletion token kept on their device and can delete the submission from Saved letters. The database expires letters after 90 days. Device-local copies stay until the device owner removes them.
+Both backends use shared/moderation.js. Letters that pass the rules are approved immediately. Suspected spam or abuse waits for review. Clear contact details and markup are rejected. Review flagged letters through the protected moderation API. The recipient can report an approved letter, sending it back to the review list. The sender receives a deletion token kept on their device and can delete the submission from Saved letters. The database expires letters after 90 days. Device-local copies stay until the device owner removes them.
 
 ```sh
 curl -fsS "$PUBLIC_URL/api/moderation" -H "Authorization: Bearer $MODERATOR_TOKEN"
@@ -42,7 +41,7 @@ Use `{"status":"removed"}` to remove a letter from public distribution.
 
 ## Maintain the music catalogue
 
-`frontend/catalogue.json` contains 300 distinct curated recordings across six stations. `title-checked` means the submitted ID and title were compared against public YouTube listings. `embeddable` and `unavailable` are derived from Data API status; regional restrictions and runtime failures can still affect an embeddable track. The site excludes unavailable and unverified imports. A successful public oEmbed check confirms the recording returned embeddable metadata at check time. Playback can still vary with location, browser, and YouTube policy.
+`frontend/catalogue.json` contains 375 distinct curated recordings across six stations. The original 300 entries retain their order, followed by 50 vintage songs interleaved with 25 instrumentals. `title-checked` means the submitted ID and title were compared against public YouTube listings. `embeddable` and `unavailable` are derived from Data API status; regional restrictions and runtime failures can still affect an embeddable track. The site excludes unavailable and unverified imports. A successful public oEmbed check confirms the recording returned embeddable metadata at check time. Playback can still vary with location, browser, and YouTube policy.
 
 ```sh
 npm run catalogue
@@ -74,4 +73,10 @@ Production runs on Cloudflare Workers with D1 storage. Run `npm run deploy` to b
 
 The Worker uses encrypted `SESSION_SECRET` and `MODERATOR_TOKEN` bindings. The owner’s local backup is `.production-secrets.json`, excluded from Git. Keep that file private and preserve the session secret across deployments.
 
-The production online count refreshes every 30 seconds and expires disconnected tabs after 75 seconds. Letters retain the moderation API above and expire after 90 days, with hourly cleanup. New letters start pending and require moderator approval. Local Node development continues to use MongoDB and Socket.IO.
+The production online count refreshes every 30 seconds and expires disconnected tabs after 75 seconds. Letters retain the moderation API above and expire after 90 days, with hourly cleanup. Only flagged submissions require manual approval. Local Node development continues to use MongoDB and Socket.IO.
+
+## Isolated preview and tests
+
+Run `npm run preview:local` and open http://127.0.0.1:4176/ to try the Cloudflare build with a disposable local D1 mailbox. This preview needs no MongoDB or production secrets. Restarting the server clears test letters. Use separate browser profiles for two listeners. Each profile keeps its own preferences and saved letters.
+
+Run `npm test` to check moderation, delivery, sharing, reports, presence and cleanup. Reported letters leave circulation immediately until a moderator approves them again. Drafts survive closing the composer within the current page and disappear on reload.

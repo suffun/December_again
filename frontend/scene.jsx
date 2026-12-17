@@ -10,9 +10,11 @@ export function Snow({ enabled, density, reduced }) {
     if (!enabled || reduced || !density) return
     const element = canvas.current
     const context = element.getContext('2d')
+    if (!context) return
     let width, height, flakes, frame, last = 0
+    const interval=matchMedia('(pointer:coarse)').matches ? 1000/30 : 1000/60
     function resize() {
-      const scale = Math.min(devicePixelRatio, 1.75)
+      const scale = Math.min(devicePixelRatio, element.clientWidth>1600 ? 1.25 : 1.5)
       width = element.clientWidth
       height = element.clientHeight
       element.width = width * scale
@@ -26,7 +28,11 @@ export function Snow({ enabled, density, reduced }) {
       }))
     }
     function draw(now) {
-      const dt = Math.min(now - (last || now), 32) / 1000
+      if (last && now-last < interval-1) {
+        frame=requestAnimationFrame(draw)
+        return
+      }
+      const dt = Math.min(now - (last || now), 65) / 1000
       last = now
       context.clearRect(0,0,width,height)
       for (const flake of flakes) {
@@ -61,6 +67,7 @@ export function seasonalMessage(now) {
   if (m === 11 && d === 25) return 'Merry Christmas, stranger.'
   if (m === 11 && d === 24) return 'It’s Christmas Eve, stranger.'
   if (m === 11 && d > 25) return `${32 - d} ${d === 31 ? 'day' : 'days'} until the new year`
+  if (m !== 11) return 'For whenever you miss December.'
   const days = (Date.UTC(y,11,25) - Date.UTC(y,m,d))/86400000
   return `${days} days until Christmas`
 }

@@ -50,9 +50,15 @@ export function Playlist({songs,...props}) {
 }
 
 export async function request(path, method='GET', body) {
-  const response = await fetch(path,{method,headers:body ? {'Content-Type':'application/json'} : undefined,body:body ? JSON.stringify(body) : undefined})
+  let response
+  try {
+    response = await fetch(path,{method,signal:AbortSignal.timeout(20000),headers:body ? {'Content-Type':'application/json'} : undefined,body:body ? JSON.stringify(body) : undefined})
+  } catch {
+    throw new Error('The mailbox couldn’t connect. Check your connection and try again.')
+  }
   if(response.status===204) return {}
   const result = await response.json().catch(()=>({}))
+  if(response.status===404 && path.endsWith('/share')) throw new Error('This letter is private, under review or no longer available.')
   if (!response.ok) throw new Error(result.error || 'The mailbox could not complete that request.')
   return result
 }
@@ -121,20 +127,17 @@ async function shareLetter(letter) {
   setTimeout(()=>URL.revokeObjectURL(link.href),3000)
 }
 
-export function LetterPanel({session,saved,save,initial='write',sharedId,reduced}) {
+export function LetterPanel({sent,setSent,draft,setDraft,session,saved,save,initial='write',sharedId}) {
   const [tab,setTab] = useState(sharedId ? 'receive' : initial)
-  const [note,setNote] = useState('')
-  const [country,setCountry] = useState('')
-  const [shareable,setShareable] = useState(false)
+  const {note,country,shareable}=draft
+  const edit=patch=>setDraft(current=>({...current,...patch}))
   const [letter,setLetter] = useState(null)
   const [recent,setRecent] = useStored('received',[])
-  const [sent,setSent] = useStored('sent',[])
   const [busy,setBusy] = useState(false)
   const [result,setResult] = useState('')
   const [looked,setLooked] = useState(false)
   const [sealed,setSealed] = useState(false)
   const count = [...note].length
-  const form = useRef(null)
 
   useEffect(() => {
     if (!sharedId) return
@@ -159,7 +162,8 @@ export function LetterPanel({session,saved,save,initial='write',sharedId,reduced
   function receive() {
     return act(async()=>{
       const data = await request('/api/letters/random','POST',{session,exclude:recent})
-      setLetter(data.letter)
+      if (data.letter) setLetter(data.letter)
+      else if(letter) setResult('No other letters yet. You can keep reading this one.')
       setLooked(true)
       if(data.letter) setRecent(ids=>[data.letter.id,...ids.filter(id=>id!==data.letter.id)].slice(0,30))
     })
@@ -169,38 +173,41 @@ export function LetterPanel({session,saved,save,initial='write',sharedId,reduced
     const website = new FormData(event.currentTarget).get('website')
     return act(async()=>{
       const data=await request('/api/letters','POST',{session,body:note,country,shareable,website})
-      if (!reduced) await gsap.to(form.current,{scale:.95,opacity:.4,duration:.21,yoyo:true,repeat:1,clearProps:'all'}).then()
       setSent(entries=>[{id:data.id,deleteToken:data.deleteToken},...entries])
-      setNote('')
-      setCountry('')
-      setShareable(false)
-      setSealed(true)
+      setDraft(current=>current===draft ? {note:'',country:'',shareable:false} : current)
+      setSealed(data.status==='approved' ? 'approved' : 'pending')
     })
   }
   return <>
     <div className="letter-tabs">{[['write','Write a letter'],['receive','Receive a letter'],['saved','Saved letters']].map(([id,label])=><button key={id} aria-pressed={tab===id} disabled={busy} onClick={()=>switchTab(id)}>{label}</button>)}</div>
-    {tab==='write' && (sealed ? <div className="sealed-letter"><div className="wax"><Snowflake/></div><p>Your letter is on its way to someone who might need it.</p><small>It will be available after moderation.</small><button className="text-button" onClick={()=>setSealed(false)}>Write another letter</button></div> : <form className="letter-form" onSubmit={submit} ref={form}>
+    {tab==='write' && (sealed ? <div className="sealed-letter">
+      <div className="envelope" aria-hidden="true">
+        <span className="enclosure">Dear stranger,</span>
+        <span className="flap"/>
+        <div className="wax"><Snowflake size={22}/></div>
+      </div>
+      <div role="status"><p>Your letter is sealed.</p><small>{sealed==='approved' ? 'A stranger can open your letter now.' : 'Your letter is waiting for review before a stranger can open it.'}</small></div><button className="text-button" onClick={()=>setSealed(false)}>Write another letter</button></div> : <form className="letter-form" onSubmit={submit}>
       <p className="handwritten">Somewhere in the world, someone might need your words tonight.</p>
       <label className="sr-only" htmlFor="letter">Your Christmas letter</label>
-      <textarea id="letter" value={note} onChange={event=>setNote([...event.target.value].slice(0,500).join(''))} placeholder={'Dear stranger,\n\nI hope the next year is a little kinder.'} required/>
-      <div className="letter-meta"><label>Country <small>(optional)</small><input value={country} onChange={event=>setCountry(event.target.value)} maxLength={60} placeholder="e.g. Japan"/></label><span>{count} / 500</span></div>
-      <label className="check"><input type="checkbox" checked={shareable} onChange={event=>setShareable(event.target.checked)}/>Let readers share a public link to this letter</label>
+      <textarea id="letter" disabled={busy} aria-describedby="letter-count" value={note} onChange={event=>edit({note:[...event.target.value].slice(0,500).join('')})} placeholder={'Dear stranger,\n\nI hope the next year is a little kinder.'} required/>
+      <div className="letter-meta"><label>Country <small>(optional)</small><input disabled={busy} value={country} onChange={event=>edit({country:event.target.value})} maxLength={60} placeholder="e.g. Japan"/></label><span id="letter-count" className="letter-count">{[...note.trim()].length<20 ? '20 characters minimum' : count+' / 500'}</span></div>
+      <label className="check"><input type="checkbox" disabled={busy} checked={shareable} onChange={event=>edit({shareable:event.target.checked})}/>Let readers share a public link to this letter</label>
       <label className="trap" aria-hidden="true">Website<input name="website" tabIndex={-1} autoComplete="off"/></label>
-      <button className="action" disabled={busy || [...note.trim()].length<20}><Send size={15}/> Seal &amp; Send</button>
+      <button className="action" disabled={busy || [...note.trim()].length<20}><Send size={15}/> {busy?'Sealing…':'Seal & Send'}</button>
     </form>)}
     {tab==='receive' && <div className="received">
       {letter ? <>
         <div className="stamp"><Snowflake size={23}/></div>
         <p className="from">{letter.country ? `From a stranger in ${letter.country}` : 'From a stranger'}</p>
-        <blockquote>{letter.body}</blockquote>
+        <blockquote key={letter.id} className="opened-letter">{letter.body}</blockquote>
         <div className="wrap-actions">
           <button className="text-button" disabled={busy} onClick={()=>act(async()=>{const data=await request(`/api/letters/${letter.id}/hug`,'POST',{session});setResult(data.recorded ? 'A little warmth sent.' : 'A hug was already recorded or is unavailable.')})}><Heart size={15}/> Send a hug</button>
           <button className="text-button" onClick={()=>save(letter)}><Mail size={15}/>{saved.some(entry=>entry.id===letter.id) ? 'Remove from saved' : 'Save letter'}</button>
           {letter.shareable && <button className="text-button" onClick={()=>act(async()=>{await shareLetter(letter);setResult('Letter shared or postcard downloaded.')})}><Share2 size={15}/> Share</button>}
-          <button className="text-button" disabled={busy} onClick={()=>act(async()=>{const data=await request(`/api/letters/${letter.id}/report`,'POST',{session});setResult(data.recorded ? 'Report sent for review.' : 'This report was already recorded or is unavailable.')})}><Flag size={15}/> Report</button>
+          <button className="text-button" disabled={busy} onClick={()=>act(async()=>{const data=await request(`/api/letters/${letter.id}/report`,'POST',{session});if(data.recorded){setLetter(null);setLooked(false)};setResult(data.recorded ? 'Letter hidden and sent for review.' : 'This report was already recorded or is unavailable.')})}><Flag size={15}/> Report</button>
         </div>
-      </> : <p className="handwritten">{looked ? 'The mailbox is quiet tonight. Perhaps you could leave the first letter.' : 'Open a letter from somewhere else in December.'}</p>}
-      <div className="wrap-actions"><button className="action" disabled={busy} onClick={receive}><Mail size={15}/>{letter ? 'Receive another' : 'Open a letter'}</button><button className="text-button" onClick={()=>switchTab('write')}>Write to the community</button></div>
+      </> : <p className="handwritten">{looked ? 'No new letters from other listeners right now. Try again later.' : 'Open a letter from somewhere else in December.'}</p>}
+      <div className="wrap-actions"><button className="action" disabled={busy} onClick={receive}><Mail size={15}/>{busy ? 'Checking…' : letter ? 'Receive another' : 'Open a letter'}</button><button className="text-button" onClick={()=>switchTab('write')}>Write to the community</button></div>
     </div>}
     {tab==='saved' && <><SavedLetters saved={saved} save={save}/>
       {!!sent.length && <section className="sent"><h3>Letters you sent</h3>{sent.map(item=><div key={item.id}><span>Letter {item.id.slice(-5)}</span><button disabled={busy} className="text-button" onClick={()=>act(async()=>{await request(`/api/letters/${item.id}`,'DELETE',{deleteToken:item.deleteToken});setSent(entries=>entries.filter(entry=>entry.id!==item.id));setResult('Letter deleted.')})}>Delete letter</button></div>)}</section>}
@@ -289,7 +296,7 @@ export function About({clear}) {
     <p className="about-intro">For everyone who misses how Christmas used to feel.</p>
     <p>A little winter radio and a mailbox for strangers. Stay as long as you like.</p>
     <details><summary>How does the radio work?</summary><p>Music plays in the visible YouTube player. Availability and ads depend on YouTube and the recording. Press Space for play or pause, left and right to change tracks, or M to mute.</p></details>
-    <details><summary>What happens to my letter?</summary><p>Letters enter a moderation queue before readers can see them. We store your words, optional country, a pseudonymous author identifier, and abuse reports for up to 90 days. Rate limits temporarily use your network address. Hosting providers may keep operational logs. Saving a letter stores a copy on your device. Only opted-in letters have public share links.</p><p>Use the deletion button under Saved letters on the device where you sent it.</p></details>
+    <details><summary>What happens to my letter?</summary><p>Letters that pass automatic checks are available immediately. Flagged letters wait for review. We store your words, optional country, a pseudonymous author identifier, and abuse reports for up to 90 days. Rate limits temporarily use your network address. Hosting providers may keep operational logs. Saving a letter stores a copy on your device. Only opted-in letters have public share links.</p><p>Use the deletion button under Saved letters on the device where you sent it.</p></details>
     <details><summary>How are listeners counted?</summary><p>Each browser counts once while its player reports that the music is playing. The count updates when someone pauses, disconnects, or stops sending playback heartbeats.</p></details>
     <details><summary>Where are my preferences stored?</summary><p>Favorites, saved letters, deletion tokens and preferences stay in this browser. Clearing local data also removes access to those deletion tokens.</p>
       <button className="text-button" onClick={()=>confirm ? clear() : setConfirm(true)}>{confirm ? 'Confirm clearing this device' : 'Clear this device’s data'}</button>
