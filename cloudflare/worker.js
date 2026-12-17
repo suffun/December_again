@@ -1,3 +1,4 @@
+export { RadioPresence } from './presence.js'
 import { moderateLetter } from '../shared/moderation.js'
 
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto'
@@ -8,7 +9,9 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 const json = (body,status=200) => Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
 const empty = status => new Response(null,{status})
 const publicLetter = row => row && ({id:row.id,body:row.body,country:row.country,shareable:!!row.shareable,hugs:row.hugs || 0})
-const select = "SELECT l.*, (SELECT COUNT(*) FROM reactions WHERE letter=l.id AND kind='hug') AS hugs FROM letters l"
+const columns = "SELECT l.*, (SELECT COUNT(*) FROM reactions WHERE letter=l.id AND kind='hug') AS hugs"
+const select = columns + " FROM letters l"
+const moderation = columns + ", (SELECT COUNT(*) FROM reactions WHERE letter=l.id AND kind='report') AS reports FROM letters l"
 
 async function rate(db,key,max,seconds) {
   const expires = (Math.floor(Date.now()/1000/seconds)+1)*seconds
@@ -20,7 +23,19 @@ async function api(request,env) {
  const url=new URL(request.url), path=url.pathname, db=env.DB, now=Date.now()
  const authorKey=value=>createHmac('sha256',env.SESSION_SECRET).update(value).digest('hex')
  const ip=authorKey(request.headers.get('CF-Connecting-IP') || 'unknown')
- if(!await rate(db,'api:'+ip,120,60)) return json({error:'The mailbox needs a little rest. Please try again later.'},429)
+ if(path==='/api/presence' && env.PRESENCE) {
+  if(request.method!=='GET' || request.headers.get('Upgrade')?.toLowerCase()!=='websocket') return empty(426)
+  const origin=request.headers.get('Origin')
+  if(origin && origin!==url.origin) return empty(403)
+  const id=url.searchParams.get('id')
+  if(!/^[a-f0-9]{40}$/.test(id||'')) return empty(400)
+  if(!(await env.JOIN_LIMITER.limit({key:ip})).success) return empty(429)
+  const author=authorKey('presence:'+id)
+  const shard=env.PRESENCE.get(env.PRESENCE.idFromName('radio-'+author[0]))
+  return shard.fetch('https://internal/connect',{headers:{Upgrade:'websocket','X-Author':author}})
+ }
+ const allowed=env.API_LIMITER ? (await env.API_LIMITER.limit({key:ip})).success : await rate(db,'api:'+ip,120,60)
+ if(!allowed) return json({error:'The mailbox needs a little rest. Please try again later.'},429)
  if(path==='/api/health') {
   await db.prepare('SELECT 1').first()
   return json({letters:!!env.SESSION_SECRET,presence:true})
@@ -44,8 +59,8 @@ async function api(request,env) {
  if(path.startsWith('/api/moderation')) {
   if(!env.MODERATOR_TOKEN || !timingSafeEqual(Buffer.from(hash(request.headers.get('Authorization')||'')),Buffer.from(hash('Bearer '+env.MODERATOR_TOKEN)))) return empty(404)
   if(path==='/api/moderation' && request.method==='GET') {
-   const rows=await db.prepare(select+" WHERE expiresAt>? AND (status='pending' OR (status='approved' AND EXISTS(SELECT 1 FROM reactions WHERE letter=l.id AND kind='report'))) ORDER BY createdAt LIMIT 100").bind(now).all()
-   return json(await Promise.all(rows.results.map(async row=>({...publicLetter(row),status:row.status,createdAt:new Date(row.createdAt).toISOString(),reports:(await db.prepare("SELECT COUNT(*) AS n FROM reactions WHERE letter=? AND kind='report'").bind(row.id).first()).n}))))
+   const rows=await db.prepare(moderation+" WHERE expiresAt>? AND (status='pending' OR (status='approved' AND EXISTS(SELECT 1 FROM reactions WHERE letter=l.id AND kind='report'))) ORDER BY createdAt LIMIT 100").bind(now).all()
+   return json(rows.results.map(row=>({...publicLetter(row),status:row.status,createdAt:new Date(row.createdAt).toISOString(),reports:row.reports})))
   }
   const id=path.split('/')[3]
   if(request.method==='PATCH' && validId.test(id||'') && ['approved','removed'].includes(data.status)) {
@@ -69,7 +84,14 @@ async function api(request,env) {
  if(path==='/api/letters/random' && request.method==='POST') {
   if(!session || !Array.isArray(data.exclude??[])) return empty(400)
   let exclude=(data.exclude||[]).slice(0,30).filter(id=>typeof id==='string' && validId.test(id))
-  const pick=ids=>db.prepare(select+" WHERE l.id=(SELECT id FROM letters WHERE status='approved' AND expiresAt>? AND author<>?"+(ids.length?' AND id NOT IN ('+ids.map(()=>'?').join(',')+')':'')+' ORDER BY RANDOM() LIMIT 1)').bind(now,authorKey(session),...ids).first()
+  // Random IDs let us seek into the delivery index and wrap at the end.
+  const pivot=randomBytes(12).toString('hex')
+  const author=authorKey(session)
+  const pick=async ids=>{
+   const skip=ids.length?' AND id NOT IN ('+ids.map(()=>'?').join(',')+')':''
+   const seek=op=>db.prepare(select+" WHERE l.id=(SELECT id FROM letters WHERE status='approved' AND id"+op+"? AND expiresAt>? AND author<>?"+skip+" ORDER BY id LIMIT 1)").bind(pivot,now,author,...ids).first()
+   return await seek('>=') ?? seek('<')
+  }
   let row=await pick(exclude)
   if(!row && exclude.length>1) row=await pick(exclude.slice(0,1))
   return json({letter:publicLetter(row)})

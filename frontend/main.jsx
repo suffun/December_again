@@ -8,6 +8,7 @@ import { stored, timeLabel, useRadio, useStored } from './player.js'
 import { seasonalMessage, Snow, snowfallSetting } from './scene.jsx'
 import { createAmbience } from './sound.js'
 import { About, IconButton, LetterPanel, Panel, Playlist, SavedLetters, SharePanel, SoundPanel, StationPanel, TrackList } from './panels.jsx'
+import { connectPresence } from './presence.js'
 import './style.css'
 
 const tracks = catalogue.filter(song => ['title-checked', 'oembed-confirmed', 'embeddable'].includes(song.availability))
@@ -50,6 +51,17 @@ function useListeners(playing) {
   stateRef.current = playing
   useEffect(() => {
     if (import.meta.env.VITE_CLOUDFLARE === 'true') {
+      if (import.meta.env.VITE_LOCAL_PREVIEW !== 'true') {
+        // Separate public identifier so mailbox credentials never enter URLs.
+        const id = stored('presence', null) || randomId()
+        try { localStorage.setItem('december.presence', JSON.stringify(id)) } catch { }
+        const channel = connectPresence(id, stateRef, (total, listening) => {
+          setOnline(total)
+          setCount(listening)
+        })
+        socketRef.current = channel
+        return () => { socketRef.current = null; channel.disconnect() }
+      }
       const tab = randomId()
       let alive = true
       let busy = false

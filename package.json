@@ -7,7 +7,7 @@
     "build": "vite build",
     "start": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test tests/*.test.js && node tests/mailbox.mjs",
-    "preview:local": "npm run build:cloudflare -- --outDir .wrangler/preview-dist && node scripts/preview-local.mjs",
+    "preview:local": "VITE_LOCAL_PREVIEW=true npm run build:cloudflare -- --outDir .wrangler/preview-dist && node scripts/preview-local.mjs",
     "catalogue": "node --env-file-if-exists=.env scripts/catalogue.js",
     "build:cloudflare": "VITE_CLOUDFLARE=true vite build",
     "deploy": "npm run build:cloudflare && wrangler deploy"

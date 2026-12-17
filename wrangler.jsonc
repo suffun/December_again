@@ -4,7 +4,13 @@
  "main":"cloudflare/worker.js",
  "compatibility_date":"2026-12-16",
  "workers_dev":true,
- "assets":{"directory":"./dist","binding":"ASSETS","run_worker_first":true},
+ "assets":{"directory":"./dist","binding":"ASSETS","run_worker_first":["/","/index.html","/api/*","/robots.txt","/sitemap.xml"]},
+ "durable_objects":{"bindings":[{"name":"PRESENCE","class_name":"RadioPresence"}]},
+ "migrations":[{"tag":"v1-presence","new_sqlite_classes":["RadioPresence"]}],
+ "ratelimits":[
+  {"name":"API_LIMITER","namespace_id":"1001","simple":{"limit":120,"period":60}},
+  {"name":"JOIN_LIMITER","namespace_id":"1002","simple":{"limit":300,"period":60}}
+ ],
  "d1_databases":[{"binding":"DB","database_name":"december-again","database_id":"aea4ff26-a470-4068-a43e-6ff509b24b1c"}],
  "triggers":{"crons":["0 * * * *"]}
 }
